@@ -12,6 +12,7 @@ Applies institutional trend alignment principles:
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -37,7 +38,8 @@ class TechnicalTrendAnalyzer:
 
     def __init__(self, cache_ttl_seconds: int = 14400):
         self.cache_ttl_seconds = cache_ttl_seconds
-        self._trend_cache: Dict[str, Tuple[float, TrendEvaluation]] = {}
+        self._lock = threading.Lock()
+        self._trend_cache: Dict[str, Tuple[float, Optional[TrendEvaluation]]] = {}
 
     def _calculate_ema(self, prices: list[float], period: int) -> float:
         """Calculate Exponential Moving Average for a series of closing prices."""
@@ -56,11 +58,12 @@ class TechnicalTrendAnalyzer:
         clean_sym = nse_symbol.upper().strip()
         now = time.time()
 
-        # Check in-memory cache
-        if clean_sym in self._trend_cache:
-            ts, cached_eval = self._trend_cache[clean_sym]
-            if now - ts < self.cache_ttl_seconds:
-                return self._apply_direction(cached_eval, target_direction)
+        # Check in-memory cache (including negative/empty results so workers don't retry)
+        with self._lock:
+            if clean_sym in self._trend_cache:
+                ts, cached_eval = self._trend_cache[clean_sym]
+                if now - ts < self.cache_ttl_seconds:
+                    return self._apply_direction(cached_eval, target_direction) if cached_eval else None
 
         import yfinance as yf
         from app.market_data.yf_symbols import to_yf_ticker
@@ -71,10 +74,14 @@ class TechnicalTrendAnalyzer:
             ticker_obj = yf.Ticker(yf_ticker)
             df = ticker_obj.history(period="75d", interval="1d", auto_adjust=True)
             if df.empty or len(df) < 25:
+                with self._lock:
+                    self._trend_cache[clean_sym] = (now, None)
                 return None
 
             closes = df["Close"].dropna().tolist()
             if not closes:
+                with self._lock:
+                    self._trend_cache[clean_sym] = (now, None)
                 return None
 
             curr_price = round(closes[-1], 2)
@@ -109,11 +116,14 @@ class TechnicalTrendAnalyzer:
             )
 
             # Store in cache
-            self._trend_cache[clean_sym] = (now, base_eval)
+            with self._lock:
+                self._trend_cache[clean_sym] = (now, base_eval)
             return self._apply_direction(base_eval, target_direction)
 
         except Exception as exc:
             logger.debug("Technical trend evaluation skipped for %s: %s", clean_sym, exc)
+            with self._lock:
+                self._trend_cache[clean_sym] = (now, None)
             return None
 
     def _apply_direction(self, base: TrendEvaluation, target_direction: str) -> TrendEvaluation:

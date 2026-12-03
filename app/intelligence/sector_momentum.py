@@ -7,6 +7,7 @@ which affects how individual stock catalysts play out intraday.
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from datetime import datetime, timezone
 from typing import Dict, Optional
@@ -85,50 +86,63 @@ SECTOR_INDEX_MAP: Dict[str, str] = {
 class SectorMomentumAnalyzer:
     """Caches recent sector/index returns to provide market tailwind/headwind context."""
 
-    def __init__(self, cache_ttl_seconds: int = 14400):
+    def __init__(self, cache_ttl_seconds: int = 14400, failure_cooldown_seconds: int = 900):
         self.cache_ttl_seconds = cache_ttl_seconds
+        self.failure_cooldown_seconds = failure_cooldown_seconds
+        self._lock = threading.Lock()
         self._cached_returns: Dict[str, float] = {}
         self._last_fetched_time: float = 0.0
 
     def _fetch_index_returns(self) -> Dict[str, float]:
         """Download latest 1-day returns for benchmark indices using yfinance."""
         now = time.time()
-        if self._cached_returns and (now - self._last_fetched_time < self.cache_ttl_seconds):
+        if self._last_fetched_time > 0:
+            ttl = self.cache_ttl_seconds if self._cached_returns else self.failure_cooldown_seconds
+            if now - self._last_fetched_time < ttl:
+                return self._cached_returns
+
+        with self._lock:
+            now = time.time()
+            if self._last_fetched_time > 0:
+                ttl = self.cache_ttl_seconds if self._cached_returns else self.failure_cooldown_seconds
+                if now - self._last_fetched_time < ttl:
+                    return self._cached_returns
+
+            import yfinance as yf
+
+            symbols_to_fetch = list(set(SECTOR_INDEX_MAP.values()))
+            returns: Dict[str, float] = {}
+
+            try:
+                # Download 5 days to ensure we have the most recent 2 closes
+                data = yf.download(
+                    " ".join(symbols_to_fetch),
+                    period="5d",
+                    interval="1d",
+                    progress=False,
+                    auto_adjust=True,
+                )
+                if not data.empty and "Close" in data:
+                    close_df = data["Close"]
+                    for ticker in symbols_to_fetch:
+                        try:
+                            s_series = close_df[ticker].dropna() if len(symbols_to_fetch) > 1 else close_df.dropna()
+                            if len(s_series) >= 2:
+                                prev = float(s_series.iloc[-2])
+                                curr = float(s_series.iloc[-1])
+                                if prev > 0:
+                                    pct_chg = ((curr - prev) / prev) * 100.0
+                                    returns[ticker] = round(pct_chg, 2)
+                        except Exception as ex:
+                            logger.debug("Failed to calculate return for %s: %s", ticker, ex)
+                self._cached_returns = returns
+            except Exception as exc:
+                logger.warning("Error fetching index momentum returns: %s", exc)
+            finally:
+                # Record attempt time even on empty/failed fetch so concurrent workers don't storm yfinance
+                self._last_fetched_time = time.time()
+
             return self._cached_returns
-
-        import yfinance as yf
-
-        symbols_to_fetch = list(set(SECTOR_INDEX_MAP.values()))
-        returns: Dict[str, float] = {}
-
-        try:
-            # Download 5 days to ensure we have the most recent 2 closes
-            data = yf.download(
-                " ".join(symbols_to_fetch),
-                period="5d",
-                interval="1d",
-                progress=False,
-                auto_adjust=True,
-            )
-            if not data.empty and "Close" in data:
-                close_df = data["Close"]
-                for ticker in symbols_to_fetch:
-                    try:
-                        s_series = close_df[ticker].dropna() if len(symbols_to_fetch) > 1 else close_df.dropna()
-                        if len(s_series) >= 2:
-                            prev = float(s_series.iloc[-2])
-                            curr = float(s_series.iloc[-1])
-                            if prev > 0:
-                                pct_chg = ((curr - prev) / prev) * 100.0
-                                returns[ticker] = round(pct_chg, 2)
-                    except Exception as ex:
-                        logger.debug("Failed to calculate return for %s: %s", ticker, ex)
-            self._cached_returns = returns
-            self._last_fetched_time = now
-        except Exception as exc:
-            logger.warning("Error fetching index momentum returns: %s", exc)
-
-        return self._cached_returns
 
     def get_sector_modifier(self, nse_symbol: str) -> float:
         """Returns score modifier (-12.0 to +5.0) based on prevailing sector/index trend."""
