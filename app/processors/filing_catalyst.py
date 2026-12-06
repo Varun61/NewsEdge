@@ -177,8 +177,11 @@ def classify_filing(
     if any(k in full_l for k in ("sebi order", "adjudication", "show cause", "penalty", "debarred", "ban order")) or penalty_cr:
         cat.news_category = "REGULATORY_ACTION"
         cat.direction = BEARISH
-        cat.impact_hint = 82.0 + (6.0 if (penalty_cr or 0) >= 10 else 0.0)
-        cat.confidence = 90.0
+        is_severe_reg = any(k in full_l for k in ("sebi", "debarred", "ban order", "usfda", "warning letter")) or (penalty_cr or 0) >= 10.0
+        cat.impact_hint = (82.0 + (6.0 if (penalty_cr or 0) >= 10 else 0.0)) if is_severe_reg else 55.0
+        cat.confidence = 90.0 if is_severe_reg else 75.0
+        if penalty_cr is not None and penalty_cr < 1.0 and not is_severe_reg:
+            cat.is_material = False
         cat.matched_rule = "regulatory_action"
         cat.tags.append("regulatory")
         return cat
@@ -231,7 +234,8 @@ def classify_filing(
         return cat
 
     # 3. Order wins / contracts ----------------------------------------------
-    if any(k in full_l for k in ("award of order", "receipt of order", "bags order", "wins order", "awarded contract", "letter of award", "work order", "order worth", "secures order", "bags contract")):
+    _is_debt_facility = any(d in full_l for d in ("term loan", "loan facility", "credit facility", "working capital", "borrowing", "ncd", "debenture"))
+    if not _is_debt_facility and any(k in full_l for k in ("award of order", "receipt of order", "bags order", "wins order", "awarded contract", "letter of award", "work order", "order worth", "secures order", "bags contract")):
         cat.news_category = "ORDER_WIN"
         cat.direction = BULLISH
         cat.confidence = 86.0
@@ -270,9 +274,12 @@ def classify_filing(
     if any(k in full_l for k in ("acquisition", "acquires", "to acquire", "stake in", "scheme of arrangement", "amalgamation", "merger", "demerger")):
         cat.news_category = "MERGER" if any(k in full_l for k in ("merger", "amalgamation", "demerger", "scheme of arrangement")) else "ACQUISITION"
         cat.direction = BULLISH
-        cat.impact_hint = 70.0
+        has_deal_size = order_cr is not None or bool(re.search(r"\d+(?:\.\d+)?\s*%", full_l))
+        cat.impact_hint = 70.0 if has_deal_size else 55.0
         cat.matched_rule = "m_and_a"
         cat.tags.append("m&a")
+        if not has_deal_size:
+            cat.tags.append("unquantified")
         return cat
 
     if any(k in full_l for k in ("fund rais", "fund-rais", "qip", "preferential issue", "preferential allotment", "rights issue", "ncd", "debenture")):

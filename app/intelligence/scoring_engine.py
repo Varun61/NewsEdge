@@ -75,7 +75,9 @@ _STRONG_CATALYSTS = {
 # stale, body-only, low-quality growth, illiquid, etc.) and must NOT receive
 # the high-conviction quality boost.
 _REDFLAGS = {
-    "unquantified_order_win", "body_only_mention", "stale_or_recap_reference",
+    "unquantified_order_win", "unquantified_m_and_a", "debt_not_order_win",
+    "minor_regulatory_notice", "defensive_litigation_update",
+    "body_only_mention", "stale_or_recap_reference",
     "stale_largecap_earnings_unconfirmed", "order_book_not_new_order",
     "margin_compression", "subpar_growth_deceleration",
     "flat_growth_deceleration", "revenue_profit_divergence",
@@ -453,6 +455,27 @@ class ScoringEngine:
             candidate_class = _watch(final_score)
         elif cat_str in ("BUSINESS_UPDATE", "OTHER"):
             # Routine commentary and generic updates never qualify for Bullish/Bearish trade watchlists
+            candidate_class = _watch(final_score)
+        elif cat_str == "FUND_RAISE" and not is_negative:
+            # Equity/debt fund-raises (QIP, preferential issue, NCD) dilutive/neutral — never actionable BULLISH
+            candidate_class = _watch(final_score)
+        elif cat_str in ("MANAGEMENT_CHANGE", "DIVIDEND") and not is_negative:
+            # Appointments (37.5% C2C) and routine dividends (29.4% O2C fade) stay in WATCH_ONLY
+            candidate_class = _watch(final_score)
+        elif "minor_regulatory_notice" in penalties or "defensive_litigation_update" in penalties:
+            # Routine GST/tax notices and defensive litigation updates stay in WATCH_ONLY
+            candidate_class = _watch(final_score)
+        elif "debt_not_order_win" in penalties:
+            # Term loan / credit facility misclassified as ORDER_WIN — never actionable BULLISH
+            candidate_class = _watch(final_score)
+        elif "unquantified_m_and_a" in penalties and final_score < p.override_unquantified_order:
+            # Blind Reg 30 Acquisition/Merger filing with no deal value or stake % — keep in WATCH_ONLY
+            candidate_class = _watch(final_score)
+        elif cat_str == "SHAREHOLDING_CHANGE" and is_negative and any(w in headline_lower for w in (" buys ", " acquires ", " accumulation")) and not any(w in headline_lower for w in ("pledge", "sells", "offload", "disposal")):
+            # Never surface an explicit buy disclosure in Bearish Candidates
+            candidate_class = _watch(final_score)
+        elif cat_str == "SHAREHOLDING_CHANGE" and final_score < p.override_unquantified_order and "bulk_deals_promoter_dump" not in penalties and "high_promoter_pledge" not in penalties:
+            # Routine shareholding / bulk-deal churn without high conviction stays in WATCH_ONLY
             candidate_class = _watch(final_score)
         elif cat_str == "CAPACITY_EXPANSION" and not any(kw in headline_lower for kw in ["bags order", "wins contract", "commissions", "inaugurates"]):
             # Uncommissioned long-gestation capex lacks next-day velocity — keep as WATCH_ONLY

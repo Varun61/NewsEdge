@@ -107,9 +107,20 @@ def compute_headline_penalties(ctx: PenaltyContext) -> Dict[str, float]:
     # reporting an order is likely real even if the headline omits the figure,
     # so penalise it less (the value is usually in the body).
     if cat_str == "ORDER_WIN":
+        if any(d in headline_lower for d in ("term loan", "loan facility", "credit facility", "working capital", "borrowing")):
+            penalties["debt_not_order_win"] = -18.0
         has_rupee_amount = bool(re.search(r"(?:rs\.?|inr|₹|usd|\$)\s*[\d,]+(?:\.\d+)?\s*(?:crore|cr|million|billion|mn|bn)\b", headline_lower))
         if not has_rupee_amount:
             penalties["unquantified_order_win"] = -6.0 if ctx.confidence >= 85.0 else -12.0
+
+    # Unquantified M&A / Reg 30 acquisition filing without deal value or stake %
+    if cat_str in ("ACQUISITION", "MERGER"):
+        has_mna_size = bool(
+            re.search(r"(?:rs\.?|inr|₹|usd|\$)\s*[\d,]+(?:\.\d+)?\s*(?:crore|cr|million|billion|mn|bn)\b", headline_lower)
+            or re.search(r"\d+(?:\.\d+)?\s*%", headline_lower)
+        )
+        if not has_mna_size:
+            penalties["unquantified_m_and_a"] = -8.0
 
     # "Order book"/backlog/pipeline is a CUMULATIVE figure (analysis), not a fresh
     # order win catalyst (e.g. "Can X's ₹47,000cr order book power growth?").
@@ -213,5 +224,23 @@ def compute_headline_penalties(ctx: PenaltyContext) -> Dict[str, float]:
     ]
     if any(re.search(pat, headline_lower) for pat in cautious_tone_patterns):
         penalties["management_caution_tone"] = -14.0
+
+    # Minor / routine tax & GST regulatory notices (frequently contested, low market follow-through)
+    if cat_str == "REGULATORY_ACTION":
+        is_severe_reg = any(k in headline_lower for k in ("sebi", "debar", "ban order", "usfda", "fda", "warning letter", "import alert", "form 483"))
+        pen_match = re.search(r"(?:penalty|fine|demand)\s+of\s+(?:rs\.?|inr|₹)?\s*([\d,]+(?:\.\d+)?)\s*(crore|cr|lakh)?", headline_lower)
+        small_penalty = False
+        if pen_match:
+            val = float(pen_match.group(1).replace(",", ""))
+            if pen_match.group(2) == "lakh" or val < 10.0:
+                small_penalty = True
+        is_routine_tax = any(k in headline_lower for k in ("gst", "tax demand", "income tax", "customs", "excise", "show cause", "show-cause"))
+        if not is_severe_reg and (small_penalty or is_routine_tax):
+            penalties["minor_regulatory_notice"] = -14.0
+
+    # Defensive / routine litigation updates where company is opposing/appealing rather than hit with fresh fraud
+    if cat_str == "FRAUD_OR_GOVERNANCE":
+        if any(k in headline_lower for k in ("oppose", "opposes", "challenges", "appeals", "stay order", "quash", "dismissed", "arbitration")):
+            penalties["defensive_litigation_update"] = -16.0
 
     return penalties

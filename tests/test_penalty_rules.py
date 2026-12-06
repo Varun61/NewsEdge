@@ -113,3 +113,37 @@ def test_unquantified_order_penalty_softens_at_high_confidence():
     assert high["unquantified_order_win"] == -6.0
     assert low["unquantified_order_win"] == -12.0
     assert high["unquantified_order_win"] > low["unquantified_order_win"]
+
+
+def test_debt_facility_is_penalised_when_tagged_order_win():
+    p = compute_headline_penalties(
+        ctx("ERIS secures Rs 280 crore term loan from HDFC Bank",
+            cat_str="ORDER_WIN", news_category="ORDER_WIN", symbol="ERIS"))
+    assert "debt_not_order_win" in p
+    assert p["debt_not_order_win"] == -18.0
+
+
+def test_unquantified_m_and_a_is_penalised():
+    blind = compute_headline_penalties(
+        ctx("ELEVATE: Intimation under Regulation 30 of SEBI (LODR), 2015",
+            cat_str="ACQUISITION", news_category="ACQUISITION", symbol="ELEVATE"))
+    quantified = compute_headline_penalties(
+        ctx("VARROC acquires 100% stake for Rs 500 crore",
+            cat_str="ACQUISITION", news_category="ACQUISITION", symbol="VARROC"))
+    assert "unquantified_m_and_a" in blind
+    assert "unquantified_m_and_a" not in quantified
+
+
+def test_minor_gst_notice_and_defensive_litigation_penalised():
+    gst = compute_headline_penalties(
+        ctx("ABC receives GST tax demand notice of Rs 2 crore",
+            cat_str="REGULATORY_ACTION", news_category="REGULATORY_ACTION", symbol="ABC"))
+    sebi = compute_headline_penalties(
+        ctx("ABC hit with SEBI debarment order and penalty of Rs 5 crore",
+            cat_str="REGULATORY_ACTION", news_category="REGULATORY_ACTION", symbol="ABC"))
+    defensive = compute_headline_penalties(
+        ctx("FORTIS moves NCLT to oppose insolvency petition",
+            cat_str="FRAUD_OR_GOVERNANCE", news_category="FRAUD_OR_GOVERNANCE", symbol="FORTIS"))
+    assert "minor_regulatory_notice" in gst
+    assert "minor_regulatory_notice" not in sebi
+    assert "defensive_litigation_update" in defensive
