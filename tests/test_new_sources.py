@@ -67,3 +67,41 @@ def test_fda_firm_mapping_known():
 def test_fda_firm_mapping_unknown_is_none():
     assert map_fda_firm_to_symbol("Pfizer Inc.") is None
     assert map_fda_firm_to_symbol("") is None
+
+
+def test_sast_promoter_sale_is_material_bearish():
+    from app.collectors.official_collectors.nse_insider import NSEInsiderCollector
+
+    c = NSEInsiderCollector()
+    art = c._sast_row_to_article({
+        "symbol": "FLAIR",
+        "company": "Flair Writing Industries Limited",
+        "acquirerName": "Mr. Khubilal Jugraj Rathod",
+        "promoterType": "Y",
+        "acqSaleType": "Sale",
+        "noOfShareSale": "900000",
+        "totSaleShare": "0.85",
+        "attachement": "https://nsearchives.nseindia.in/corporate/FLAIR.zip",
+    })
+    assert art is not None
+    assert art.authoritative_symbol == "FLAIR"
+    assert art.filing_catalyst["is_material"] is True
+    assert art.filing_catalyst["direction"] == "bearish"
+    assert "[SAST Reg29]" in art.headline
+
+
+def test_sast_small_nonpromoter_is_not_material():
+    from app.collectors.official_collectors.nse_insider import NSEInsiderCollector
+
+    c = NSEInsiderCollector()
+    art = c._sast_row_to_article({
+        "symbol": "AWFIS",
+        "company": "Awfis Space Solutions Limited",
+        "acquirerName": "Fund XYZ",
+        "promoterType": "N",
+        "acqSaleType": "Acquisition",
+        "noOfShareAcq": "1000",
+        "totAcqShare": "0.04",
+    })
+    assert art is not None
+    assert art.filing_catalyst["is_material"] is False
