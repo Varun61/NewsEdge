@@ -164,14 +164,14 @@ def get_effective_collection_window(
     current_ist = now_ist()
     target_date = report_date or current_ist.date()
 
-    # Case 0: Explicit "from yesterday's 15:30 IST close until now" override
+    # Case 0: Explicit "from last market close (15:30 IST) until now" override
     if from_yesterday_close:
-        yesterday = current_ist.date() - timedelta(days=1)
-        start_ist = IST.localize(datetime.combine(yesterday, time(15, 30, 0)))
+        prev_trading = previous_trading_day(target_date)
+        start_ist = IST.localize(datetime.combine(prev_trading, time(start_hour, start_minute, 0)))
         end_utc = now_utc()
         start_utc = start_ist.astimezone(timezone.utc)
         desc = (
-            f"From yesterday's 15:30 IST close: "
+            f"From previous market close ({prev_trading.strftime('%A')} 15:30 IST): "
             f"{start_ist.strftime('%d-%b %H:%M')} to "
             f"{utc_to_ist(end_utc).strftime('%d-%b %H:%M')} IST"
         )

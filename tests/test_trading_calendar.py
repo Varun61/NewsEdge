@@ -90,3 +90,18 @@ def test_adhoc_run_now_gives_24_hours():
     assert abs(diff_hours - 24.0) < 0.1
     assert "24h" in desc.lower()
 
+
+def test_sunday_from_yesterday_close_starts_friday():
+    from app.trading_calendar import get_effective_collection_window
+    sunday = date(2026, 12, 6)
+    start_utc, end_utc, desc = get_effective_collection_window(
+        report_date=sunday,
+        is_adhoc=True,
+        from_yesterday_close=True,
+    )
+    start_ist = utc_to_ist(start_utc)
+    assert start_ist.date() == date(2026, 12, 4)
+    assert start_ist.hour == 15
+    assert start_ist.minute == 30
+    assert "Friday" in desc
+
